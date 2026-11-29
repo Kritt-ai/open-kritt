@@ -34,7 +34,7 @@ RUN mkdir -p /run/open-kritt-secrets \
 # invoke them.
 ARG TARGETARCH
 ARG CURSOR_AGENT_VERSION=2026.07.09-a3815c0
-ARG GROK_BUILD_VERSION=1.0.5
+ARG GROK_BUILD_VERSION=1.0.92
 RUN case "${TARGETARCH}" in \
       amd64) cursor_arch=x64; cursor_sha256=c7c1f32249cedb99cc20cd4eed1f9308dc2299a78c283bbc6efd6d658cd4977e ;; \
       arm64) cursor_arch=arm64; cursor_sha256=11b2b6801136a11a3632a4b1080ea3bfc7d97d0a68382be9ede1faf5333207fb ;; \
@@ -48,8 +48,8 @@ RUN case "${TARGETARCH}" in \
     && ln -s "/opt/cursor-agent/versions/${CURSOR_AGENT_VERSION}/cursor-agent" /usr/local/bin/cursor-agent \
     && rm /tmp/cursor-agent.tar.gz \
     && case "${TARGETARCH}" in \
-      amd64) grok_arch=linux-x86_64; grok_sha256=9ba87444e1819e8f6104adbbf4676a870c204380aa5c3e1c38a926c4ea677238 ;; \
-      arm64) grok_arch=linux-aarch64; grok_sha256=1c1fe67d7c35497fb09f44a451f57acc3787add4c9aea2c56f5c7c75dc5ffcf1 ;; \
+      amd64) grok_arch=linux-x86_64; grok_sha256=add4d201dbf2c0bd6077a36feb55a76939de30bae48dbb06f16b2307d38ceacb ;; \
+      arm64) grok_arch=linux-aarch64; grok_sha256=8c74f1dc6cdc1befff6b9faada06bec4cf6759d04f2a60cdc28ece5ff696b44f ;; \
       *) echo "unsupported Grok Build architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
     && curl -fsSL "https://x.ai/cli/grok-${GROK_BUILD_VERSION}-${grok_arch}" -o /tmp/grok \
