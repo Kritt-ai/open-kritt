@@ -49,6 +49,7 @@ HARNESS_FAILURE_MESSAGES = {
     ),
     "harness_failed": "The model process exited without returning a structured result. Review its saved output.",
     "invalid_output": "The model returned no usable structured draft. Try again or choose another model.",
+    "empty_stub": "The model returned a no-finding stub before exploring the workspace. The scan will retry.",
     "invalid_output_schema": (
         "The model provider rejected open-kritt's generated-output schema. "
         "This is an engine compatibility error, not a problem with your description."
@@ -206,6 +207,8 @@ DEFAULT_MODEL_PROVIDER = "openrouter"
 MODEL_PROVIDERS = {"codex", "claude", "openrouter", "xai", "deepseek"}
 GROK_BUILD_THINKING_EFFORTS = frozenset({"low", "medium", "high", "xhigh"})
 DEFAULT_GROK_BUILD_MODEL = "grok-4.6"
+# Headless turn cap from Grok Build 1.0.92 (`--max-turns`, agentic turns before stopping).
+GROK_BUILD_MAX_TURNS = 100
 GROK_BUILD_RUNTIME_ENV = {
     # A fresh per-job GROK_HOME prevents account-level configuration from
     # leaking into scans. Keep the CLI's project-config trust gate enabled too,
@@ -2251,7 +2254,17 @@ def _extract_json_from_grok_json(stdout: str) -> tuple[dict[str, Any], dict[str,
     if isinstance(wrapper, dict):
         usage = {
             key: wrapper.get(key)
-            for key in ("usage", "modelUsage", "total_cost_usd", "cost", "sessionId", "stopReason", "num_turns")
+            for key in (
+                "usage",
+                "modelUsage",
+                "total_cost_usd",
+                "cost",
+                "sessionId",
+                "stopReason",
+                "num_turns",
+                "toolCalls",
+                "tool_calls",
+            )
             if wrapper.get(key) is not None
         } or None
     try:
@@ -2268,6 +2281,58 @@ def _extract_json_from_grok_json(stdout: str) -> tuple[dict[str, Any], dict[str,
             code="invalid_output",
             harness="grok-build",
         ) from last_error
+
+
+def _usage_count(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, list):
+        return len(value)
+    return None
+
+
+def _grok_num_turns(usage: dict[str, Any] | None) -> int | None:
+    if not isinstance(usage, dict):
+        return None
+    turns = _usage_count(usage.get("num_turns"))
+    if turns is not None:
+        return turns
+    nested = usage.get("usage")
+    if isinstance(nested, dict):
+        return _usage_count(nested.get("num_turns"))
+    return None
+
+
+def _grok_tool_call_count(usage: dict[str, Any] | None) -> int | None:
+    if not isinstance(usage, dict):
+        return None
+    containers: list[dict[str, Any]] = [usage]
+    nested = usage.get("usage")
+    if isinstance(nested, dict):
+        containers.append(nested)
+    for container in containers:
+        for key in ("toolCalls", "tool_calls", "toolCallCount", "tool_call_count"):
+            if key not in container:
+                continue
+            count = _usage_count(container[key])
+            if count is not None:
+                return count
+    return None
+
+
+def _grok_unexplored_stub(payload: dict[str, Any], usage: dict[str, Any] | None) -> bool:
+    """True when a tool-enabled run stubbed out after one turn or with no tool calls."""
+    if payload.get("stub") is not True:
+        return False
+    results = payload.get("results")
+    if not isinstance(results, list) or results:
+        return False
+    turns = _grok_num_turns(usage)
+    if turns is not None and turns <= 1:
+        return True
+    return _grok_tool_call_count(usage) == 0
 
 
 class GrokBuildHarness:
@@ -2341,7 +2406,15 @@ class GrokBuildHarness:
             if effort in GROK_BUILD_THINKING_EFFORTS:
                 cmd.extend(["--reasoning-effort", effort])
             if allow_tools:
-                cmd.extend(["--always-approve", "--permission-mode", "bypassPermissions"])
+                cmd.extend(
+                    [
+                        "--max-turns",
+                        str(GROK_BUILD_MAX_TURNS),
+                        "--always-approve",
+                        "--permission-mode",
+                        "bypassPermissions",
+                    ]
+                )
             else:
                 cmd.extend(
                     [
@@ -2389,6 +2462,14 @@ class GrokBuildHarness:
                 usage = {**usage, "thinking_effort": thinking_effort}
             if normalize_model_provider(self.model_provider) == "xai":
                 usage = {**(usage or {}), "model_provider": "xai", "xai_model": model_name}
+            if allow_tools and _grok_unexplored_stub(payload, usage):
+                raise HarnessError(
+                    "Grok Build returned an empty stub without exploring the workspace.",
+                    output=process_output,
+                    code="empty_stub",
+                    retryable=True,
+                    harness="grok-build",
+                )
             return HarnessResult(payload=payload, usage=usage, output=process_output)
         finally:
             with suppress(OSError):

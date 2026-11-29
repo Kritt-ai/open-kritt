@@ -152,6 +152,7 @@ def test_grok_build_tool_free_command_and_structured_output(monkeypatch, tmp_pat
     assert "--no-plan" in cmd
     assert cmd[cmd.index("--deny") + 1] == "MCPTool"
     assert "--always-approve" not in cmd
+    assert "--max-turns" not in cmd
     assert all(captured["env"].get(key) == value for key, value in harnesses.GROK_BUILD_RUNTIME_ENV.items())
     assert captured["env"]["GROK_FOLDER_TRUST"] == "1"
     assert captured["env"]["GROK_TELEMETRY_ENABLED"] == "false"
@@ -272,6 +273,7 @@ def test_grok_build_tool_enabled_uses_bypass_permissions(monkeypatch, tmp_path):
     assert captured["cmd"][:2] == ["docker", "run"]
     inner = captured["inner"]
     assert "--always-approve" in inner
+    assert inner[inner.index("--max-turns") + 1] == str(harnesses.GROK_BUILD_MAX_TURNS)
     assert inner[inner.index("--permission-mode") + 1] == "bypassPermissions"
     assert "--tools" not in inner or inner[inner.index("--tools") + 1] != ""
     assert "--disable-web-search" in inner
@@ -279,6 +281,91 @@ def test_grok_build_tool_enabled_uses_bypass_permissions(monkeypatch, tmp_path):
     assert "--no-plan" in inner
     assert inner[inner.index("--deny") + 1] == "MCPTool"
     assert all(captured["env"].get(key) == value for key, value in harnesses.GROK_BUILD_RUNTIME_ENV.items())
+
+
+def _grok_stdout(payload, **usage_fields):
+    body = {"structuredOutput": payload}
+    body.update(usage_fields)
+    return json.dumps(body)
+
+
+def _patch_grok_process(monkeypatch, stdout):
+    captured = {}
+
+    def fake_scan_docker(cmd, repo_dir, env, **kwargs):
+        captured["inner"] = cmd
+        return ["docker", "run", *cmd]
+
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+        captured["cmd"] = cmd
+        return SimpleNamespace(stdout=stdout, stderr="grok stderr", returncode=0)
+
+    monkeypatch.setattr(harnesses, "_scan_docker_command", fake_scan_docker)
+    monkeypatch.setattr(harnesses, "_run_process", fake_run_process)
+    monkeypatch.setattr(
+        harnesses.shutil, "which", lambda name, path=None: "/usr/local/bin/grok" if name == "grok" else None
+    )
+    return captured
+
+
+def test_grok_build_tool_run_rejects_single_turn_and_toolless_stubs(monkeypatch, tmp_path):
+    payload = marked({"stub": True, "stub_explanation": "starting audit...", "results": []})
+    cases = (
+        {"num_turns": 1},
+        {"num_turns": 0},
+        {"num_turns": 1, "toolCalls": 4},
+        {"num_turns": 6, "toolCalls": 0},
+        {"tool_calls": []},
+    )
+    for extra in cases:
+        captured = _patch_grok_process(monkeypatch, _grok_stdout(payload, **extra))
+        with pytest.raises(HarnessError) as exc_info:
+            GrokBuildHarness(timeout_seconds=5, model_provider="xai").run(
+                prompt="scan prompt",
+                schema=output_schema('{"thing":"string"}', multi_output=False),
+                repo_dir=str(tmp_path),
+                model="grok-4.6",
+                env={"HOME": str(tmp_path / "home"), "PATH": "/usr/local/bin"},
+                allow_tools=True,
+            )
+        error = exc_info.value
+        assert error.code == "empty_stub", extra
+        assert error.retryable is True
+        assert error.harness == "grok-build"
+        assert error.output is not None
+        assert error.output.stdout
+        inner = captured["inner"]
+        assert inner[inner.index("--max-turns") + 1] == str(harnesses.GROK_BUILD_MAX_TURNS)
+
+
+def test_grok_build_tool_run_accepts_explored_stub_and_single_turn_findings(monkeypatch, tmp_path):
+    explored_stub = marked({"stub": True, "stub_explanation": "No matching records.", "results": []})
+    captured = _patch_grok_process(
+        monkeypatch, _grok_stdout(explored_stub, num_turns=4, usage={"input_tokens": 9}, toolCalls=3)
+    )
+    result = GrokBuildHarness(timeout_seconds=5, model_provider="xai").run(
+        prompt="scan prompt",
+        schema=output_schema('{"thing":"string"}', multi_output=False),
+        repo_dir=str(tmp_path),
+        model="grok-4.6",
+        env={"HOME": str(tmp_path / "home"), "PATH": "/usr/local/bin"},
+        allow_tools=True,
+    )
+    assert result.payload == explored_stub
+    assert result.usage["num_turns"] == 4
+    assert captured["inner"][captured["inner"].index("--max-turns") + 1] == str(harnesses.GROK_BUILD_MAX_TURNS)
+
+    finding = marked({"stub": False, "stub_explanation": "", "results": [{"thing": "ok"}]})
+    _patch_grok_process(monkeypatch, _grok_stdout(finding, num_turns=1))
+    result = GrokBuildHarness(timeout_seconds=5).run(
+        prompt="scan prompt",
+        schema=output_schema('{"thing":"string"}', multi_output=False),
+        repo_dir=str(tmp_path),
+        model="grok-4.6",
+        env={"HOME": str(tmp_path / "home"), "PATH": "/usr/local/bin"},
+        allow_tools=True,
+    )
+    assert result.payload == finding
 
 
 def test_grok_build_auth_error_is_classified(monkeypatch, tmp_path):
