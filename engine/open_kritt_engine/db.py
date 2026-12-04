@@ -34,8 +34,19 @@ def rate_limit_retry_delay(
     return min(max(exponential_delay, provider_delay), maximum_seconds)
 
 
+def _escape_nul(value):
+    # PostgreSQL jsonb rejects U+0000, which model output can quote verbatim; keep it as visible text.
+    if isinstance(value, str):
+        return value.replace("\x00", "\\u0000")
+    if isinstance(value, dict):
+        return {_escape_nul(key): _escape_nul(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_escape_nul(item) for item in value]
+    return value
+
+
 def _json(value):
-    return Jsonb(value) if value is not None else None
+    return Jsonb(_escape_nul(value)) if value is not None else None
 
 
 def _to_int(value):
