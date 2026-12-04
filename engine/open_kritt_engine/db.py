@@ -7,6 +7,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from psycopg.types.string import StrBinaryDumper, StrDumperUnknown
 
 from .artifact_cleanup import POST_WORKSPACE_ID_OFFSET
 from .models import Step, StepResultRow, Workflow
@@ -34,8 +35,39 @@ def rate_limit_retry_delay(
     return min(max(exponential_delay, provider_delay), maximum_seconds)
 
 
+def _escape_nul_text(value: str) -> str:
+    # PostgreSQL text and jsonb reject U+0000, which model output can quote verbatim; keep it as visible text.
+    return value.replace("\x00", "\\u0000")
+
+
+class _NulEscapingStrDumper(StrDumperUnknown):
+    def dump(self, obj):
+        return super().dump(_escape_nul_text(obj))
+
+
+class _NulEscapingStrBinaryDumper(StrBinaryDumper):
+    def dump(self, obj):
+        return super().dump(_escape_nul_text(obj))
+
+
+def _register_nul_escaping_dumpers(conn) -> None:
+    # The text dumper is registered last so it stays the default, like psycopg's own StrDumperUnknown.
+    conn.adapters.register_dumper(str, _NulEscapingStrBinaryDumper)
+    conn.adapters.register_dumper(str, _NulEscapingStrDumper)
+
+
+def _escape_nul(value):
+    if isinstance(value, str):
+        return _escape_nul_text(value)
+    if isinstance(value, dict):
+        return {_escape_nul(key): _escape_nul(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_escape_nul(item) for item in value]
+    return value
+
+
 def _json(value):
-    return Jsonb(value) if value is not None else None
+    return Jsonb(_escape_nul(value)) if value is not None else None
 
 
 def _to_int(value):
@@ -93,6 +125,7 @@ class Database:
     @contextmanager
     def connect(self):
         with psycopg.connect(self.database_url, row_factory=dict_row) as conn:
+            _register_nul_escaping_dumpers(conn)
             yield conn
 
     def claim_scans(self, conn, *, max_concurrent_scans: int = 1) -> list[dict[str, Any]]:
