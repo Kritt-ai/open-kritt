@@ -710,6 +710,8 @@ def harness_prompt(filled_prompt: str, *, multi_output: bool, schema: dict[str, 
         "using `stub`. If you found one or more results, set `stub` to false, set `stub_explanation` "
         "to an empty string, and place at least one application record in `results`. Never return "
         "`stub: false` with an empty `results` array; that is invalid and fails the attempt. "
+        "The engine has a narrow compatibility fallback for providers that return this mismatch, "
+        "but `stub: true` is still the required form. "
         f"{output_cardinality}"
     )
     return append_schema_prompt(prompt, schema)

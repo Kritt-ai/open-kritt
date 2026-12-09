@@ -25,6 +25,8 @@ ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models"
 DEEPSEEK_MODELS_URL = "https://api.deepseek.com/models"
 DEEPSEEK_DEFAULT_MODEL_ID = "deepseek-flash"
 DEEPSEEK_THINKING_EFFORTS = ("low", "high", "max")
+ORCAROUTER_MODELS_URL = "https://api.orcarouter.ai/v1/models"
+ORCAROUTER_DEFAULT_MODEL_ID = "orcarouter/auto"
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models/user"
 OPENROUTER_DEFAULT_MODEL_ID = "z-ai/glm-5.2"
 XAI_MODELS_URL = "https://api.x.ai/v1/language-models"
@@ -502,6 +504,60 @@ def fetch_openrouter_models(api_key: str, timeout_seconds: float) -> tuple[list[
     return models, default_model
 
 
+def fetch_orcarouter_models(api_key: str, timeout_seconds: float) -> tuple[list[dict[str, Any]], str]:
+    """List text models available under the configured OrcaRouter account policy."""
+
+    request = Request(
+        ORCAROUTER_MODELS_URL,
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+    try:
+        with urlopen(request, timeout=max(1.0, timeout_seconds)) as response:  # noqa: S310 - fixed provider URL
+            raw_payload = response.read(MAX_HTTP_CATALOG_BYTES + 1)
+        if len(raw_payload) > MAX_HTTP_CATALOG_BYTES:
+            raise ModelCatalogError("OrcaRouter model catalog response was too large")
+        payload = json.loads(raw_payload)
+    except (HTTPError, URLError, OSError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ModelCatalogError("Could not read the OrcaRouter model catalog") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        raise ModelCatalogError("OrcaRouter model catalog response was invalid")
+
+    entries: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for raw in payload["data"]:
+        if not isinstance(raw, Mapping) or not _openrouter_is_text_model(raw):
+            continue
+        endpoints = raw.get("supported_endpoint_types")
+        if isinstance(endpoints, list) and not any(
+            endpoint in {"openai", "anthropic", "responses"} for endpoint in endpoints if isinstance(endpoint, str)
+        ):
+            continue
+        output_modalities = raw.get("output_modalities")
+        if isinstance(output_modalities, list) and "text" not in output_modalities:
+            continue
+        model_id = _clean_text(raw.get("id"))
+        if not model_id or model_id in seen_ids:
+            continue
+        seen_ids.add(model_id)
+        entries.append(
+            {
+                "model": model_id,
+                "displayName": raw.get("name"),
+                "supportedReasoningEfforts": _openrouter_thinking_efforts(raw),
+                "isDefault": model_id == ORCAROUTER_DEFAULT_MODEL_ID,
+            }
+        )
+        if len(entries) > MAX_CATALOG_MODELS:
+            candidate = entries.pop()
+            if candidate["isDefault"] and not any(entry["isDefault"] for entry in entries):
+                entries[-1] = candidate
+
+    models, default_model = normalize_catalog_models(entries)
+    if not models:
+        raise ModelCatalogError("OrcaRouter model catalog was empty")
+    return models, default_model
+
+
 def fetch_deepseek_models(api_key: str, timeout_seconds: float) -> tuple[list[dict[str, Any]], str]:
     """List models available to the configured DeepSeek API key."""
 
@@ -619,6 +675,7 @@ class ModelCatalogRefresher:
         fetch_anthropic: CatalogFetcher | None = None,
         fetch_deepseek: CatalogFetcher | None = None,
         fetch_openrouter: CatalogFetcher | None = None,
+        fetch_orcarouter: CatalogFetcher | None = None,
         fetch_xai: CatalogFetcher | None = None,
         codex_cli_gate: Any | None = None,
     ):
@@ -629,6 +686,7 @@ class ModelCatalogRefresher:
         self.fetch_anthropic = fetch_anthropic
         self.fetch_deepseek = fetch_deepseek
         self.fetch_openrouter = fetch_openrouter
+        self.fetch_orcarouter = fetch_orcarouter
         self.fetch_xai = fetch_xai
         self.codex_cli_gate = codex_cli_gate
 
@@ -661,6 +719,11 @@ class ModelCatalogRefresher:
                 lambda: fetch_openrouter_models(env["OPENROUTER_API_KEY"], self.timeout_seconds)
             )
             outcomes["openrouter"] = self._refresh_provider("openrouter", fetch_openrouter)
+        if _clean_text(env.get("ORCAROUTER_API_KEY")):
+            fetch_orcarouter = self.fetch_orcarouter or (
+                lambda: fetch_orcarouter_models(env["ORCAROUTER_API_KEY"], self.timeout_seconds)
+            )
+            outcomes["orcarouter"] = self._refresh_provider("orcarouter", fetch_orcarouter)
         if _clean_text(env.get("XAI_API_KEY")):
             fetch_xai = self.fetch_xai or (lambda: fetch_xai_models(env["XAI_API_KEY"], self.timeout_seconds))
             outcomes["xai"] = self._refresh_provider("xai", fetch_xai)

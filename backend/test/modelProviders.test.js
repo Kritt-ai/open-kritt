@@ -11,16 +11,46 @@ const PROVIDER_ENV_KEYS = [
   'ANTHROPIC_API_KEY',
   'DEEPSEEK_API_KEY',
   'OPENROUTER_API_KEY',
+  'ORCAROUTER_API_KEY',
   'XAI_API_KEY',
   'OPEN_KRITT_CODEX_API_KEY_CONFIGURED',
   'OPEN_KRITT_OPENAI_API_KEY_CONFIGURED',
   'OPEN_KRITT_ANTHROPIC_API_KEY_CONFIGURED',
   'OPEN_KRITT_DEEPSEEK_API_KEY_CONFIGURED',
   'OPEN_KRITT_OPENROUTER_API_KEY_CONFIGURED',
+  'OPEN_KRITT_ORCAROUTER_API_KEY_CONFIGURED',
   'OPEN_KRITT_XAI_API_KEY_CONFIGURED',
   'OPEN_KRITT_CODEX_LOGIN_CONFIGURED',
   'CODEX_LOGIN_CONFIGURED',
 ];
+
+const EMPTY_CREDENTIALS_PATH = '/__open_kritt_test__/providers.json';
+const EMPTY_LOGIN_OPTIONS = {
+  codex: {
+    primaryHome: '/__open_kritt_test__/codex',
+    accountsRoot: '/__open_kritt_test__/codex-accounts',
+    runtimeConfigPath: '/__open_kritt_test__/runtime.env',
+    runtimePrimaryHome: '/__open_kritt_test__/runtime-codex',
+    runtimeAccountsRoot: '/__open_kritt_test__/runtime-codex-accounts',
+    initialHome: '/__open_kritt_test__/initial-codex',
+  },
+  claude: {
+    home: '/__open_kritt_test__/claude',
+    accountsRoot: '/__open_kritt_test__/claude-accounts',
+    runtimeConfigPath: '/__open_kritt_test__/runtime.env',
+    runtimePrimaryHome: '/__open_kritt_test__/runtime-claude',
+    runtimeAccountsRoot: '/__open_kritt_test__/runtime-claude-accounts',
+    initialHome: '/__open_kritt_test__/initial-claude',
+  },
+  xai: {
+    primaryHome: '/__open_kritt_test__/grok',
+    accountsRoot: '/__open_kritt_test__/grok-accounts',
+    runtimeConfigPath: '/__open_kritt_test__/runtime.env',
+    runtimePrimaryHome: '/__open_kritt_test__/runtime-grok',
+    runtimeAccountsRoot: '/__open_kritt_test__/runtime-grok-accounts',
+    initialHome: '/__open_kritt_test__/initial-grok',
+  },
+};
 
 function restoreEnv(previous) {
   for (const [key, value] of previous) {
@@ -44,6 +74,7 @@ async function requestApp(path, options) {
 
 test('configuredModelProviders returns canonical providers configured by presence flags', () => {
   const providers = configuredModelProviders({
+    credentialsPath: EMPTY_CREDENTIALS_PATH,
     env: {
       OPEN_KRITT_OPENAI_API_KEY_CONFIGURED: '1',
       OPEN_KRITT_ANTHROPIC_API_KEY_CONFIGURED: '1',
@@ -56,12 +87,28 @@ test('configuredModelProviders returns canonical providers configured by presenc
 });
 
 test('configuredModelProviders does not mistake a stale Codex login marker for credentials', () => {
-  assert.deepEqual(configuredModelProviders({ env: { OPEN_KRITT_CODEX_LOGIN_CONFIGURED: '1' } }), []);
-  assert.deepEqual(configuredModelProviders({ env: { CODEX_LOGIN_CONFIGURED: 'true' } }), []);
+  assert.deepEqual(
+    configuredModelProviders({
+      credentialsPath: EMPTY_CREDENTIALS_PATH,
+      loginOptions: EMPTY_LOGIN_OPTIONS,
+      env: { OPEN_KRITT_CODEX_LOGIN_CONFIGURED: '1' },
+    }),
+    []
+  );
+  assert.deepEqual(
+    configuredModelProviders({
+      credentialsPath: EMPTY_CREDENTIALS_PATH,
+      loginOptions: EMPTY_LOGIN_OPTIONS,
+      env: { CODEX_LOGIN_CONFIGURED: 'true' },
+    }),
+    []
+  );
 });
 
 test('configuredModelProviders does not treat disabled presence flags as credentials', () => {
   const providers = configuredModelProviders({
+    credentialsPath: EMPTY_CREDENTIALS_PATH,
+    loginOptions: EMPTY_LOGIN_OPTIONS,
     env: { OPEN_KRITT_CODEX_LOGIN_CONFIGURED: '0', OPEN_KRITT_OPENROUTER_API_KEY_CONFIGURED: '0' },
   });
 
@@ -71,9 +118,30 @@ test('configuredModelProviders does not treat disabled presence flags as credent
 test('configured provider checks accept local raw credentials', () => {
   const env = { CODEX_API_KEY: 'local-key' };
 
-  assert.equal(isModelProviderConfigured('codex', { env }), true);
-  assert.equal(isModelProviderConfigured('claude', { env }), false);
-  assert.equal(isModelProviderConfigured('deepseek', { env: { DEEPSEEK_API_KEY: 'local-key' } }), true);
+  assert.equal(
+    isModelProviderConfigured('codex', {
+      env,
+      credentialsPath: EMPTY_CREDENTIALS_PATH,
+      loginOptions: EMPTY_LOGIN_OPTIONS,
+    }),
+    true
+  );
+  assert.equal(
+    isModelProviderConfigured('claude', {
+      env,
+      credentialsPath: EMPTY_CREDENTIALS_PATH,
+      loginOptions: EMPTY_LOGIN_OPTIONS,
+    }),
+    false
+  );
+  assert.equal(
+    isModelProviderConfigured('deepseek', {
+      env: { DEEPSEEK_API_KEY: 'local-key' },
+      credentialsPath: EMPTY_CREDENTIALS_PATH,
+      loginOptions: EMPTY_LOGIN_OPTIONS,
+    }),
+    true
+  );
 });
 
 test('model provider API exposes configured IDs and rejects unavailable scan providers', async (t) => {

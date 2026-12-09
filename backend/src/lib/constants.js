@@ -71,7 +71,7 @@ export const SCAN_STATUSES = [
 export const THINKING_EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 export const DEFAULT_THINKING_EFFORT = 'medium';
 
-export const MODEL_PROVIDERS = ['codex', 'claude', 'openrouter', 'xai', 'deepseek'];
+export const MODEL_PROVIDERS = ['codex', 'claude', 'openrouter', 'xai', 'deepseek', 'orcarouter'];
 export const DEFAULT_MODEL_PROVIDER = 'openrouter';
 
 export const HARNESSES = ['codex', 'claude-code', 'cursor', 'grok-build'];
@@ -85,6 +85,7 @@ export const MODEL_PROVIDER_HARNESSES = {
   codex: ['codex'],
   claude: ['claude-code'],
   openrouter: ['codex', 'claude-code'],
+  orcarouter: ['codex', 'claude-code'],
   xai: ['grok-build'],
   deepseek: ['codex'],
 };

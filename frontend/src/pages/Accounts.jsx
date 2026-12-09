@@ -11,6 +11,7 @@ import { usePagination } from '../lib/usePagination.js';
 
 const PROVIDER_LINKS = {
   openrouter: 'https://openrouter.ai/settings/keys',
+  orcarouter: 'https://www.orcarouter.ai',
   xai: 'https://console.x.ai/',
   deepseek: 'https://platform.deepseek.com/api_keys',
 };
@@ -512,7 +513,15 @@ export function removeProviderFromOverview(overview, providerId) {
 }
 
 function ProviderMark({ provider }) {
-  const label = { codex: 'CX', claude: 'CL', xai: 'XA', openrouter: 'OR', deepseek: 'DS' }[provider] || provider;
+  const label =
+    {
+      codex: 'CX',
+      claude: 'CL',
+      xai: 'XA',
+      openrouter: 'OR',
+      orcarouter: 'OC',
+      deepseek: 'DS',
+    }[provider] || provider;
   return <span className={`mono account-provider-mark account-provider-mark-${provider}`}>{label}</span>;
 }
 

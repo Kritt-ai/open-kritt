@@ -4,6 +4,7 @@ const PROVIDER_LABELS = {
   codex: 'Codex',
   claude: 'Claude',
   openrouter: 'OpenRouter',
+  orcarouter: 'OrcaRouter',
   xai: 'xAI',
 };
 

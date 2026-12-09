@@ -21,6 +21,7 @@ const PROVIDER_HARNESSES = Object.freeze({
   codex: ['codex'],
   claude: ['claude-code'],
   openrouter: ['claude-code', 'codex'],
+  orcarouter: ['claude-code', 'codex'],
   xai: ['grok-build'],
   deepseek: ['codex'],
 });
@@ -28,6 +29,7 @@ const PROVIDER_EFFORTS = Object.freeze({
   codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
   claude: ['low', 'medium', 'high', 'xhigh', 'max'],
   openrouter: ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
+  orcarouter: ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
   xai: ['low', 'medium', 'high', 'xhigh'],
   deepseek: ['low', 'high', 'max'],
 });
@@ -471,7 +473,7 @@ async function chooseModelSelection(prompter, providers, catalogs, { prefix = ''
   const catalog = catalogs.get(provider) || {};
   const models = Array.isArray(catalog.models) ? catalog.models.filter((model) => model?.id) : [];
   let model;
-  if (catalog.input === 'text' || provider === 'openrouter' || provider === 'xai') {
+  if (catalog.input === 'text' || provider === 'openrouter' || provider === 'orcarouter' || provider === 'xai') {
     model = await prompter.ask(`${prefix}Exact model ID`, {
       defaultValue: fallback?.model || catalog.defaultModel || models[0]?.id || '',
       required: true,

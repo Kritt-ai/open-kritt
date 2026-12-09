@@ -184,6 +184,8 @@ def prepare_job_workspace(
         _copy_credential_files(Path(codex_source), codex_home, ("auth.json",))
     elif needs_codex_home and selected_provider == "openrouter":
         _prepare_openrouter_codex_home(codex_home)
+    elif needs_codex_home and selected_provider == "orcarouter":
+        _prepare_orcarouter_codex_home(codex_home)
     if needs_claude_home and selected_provider == "claude" and claude_source:
         claude_oauth_expires_at_ms = prepare_claude_job_credentials(
             Path(claude_source),
@@ -290,6 +292,27 @@ def _prepare_openrouter_codex_home(codex_home: Path):
                 'name = "OpenRouter"',
                 f'base_url = "{OPENROUTER_CODEX_BASE_URL}"',
                 'env_key = "OPENROUTER_API_KEY"',
+                'wire_api = "responses"',
+                "",
+            ]
+        ),
+    )
+    config.chmod(0o600)
+
+
+def _prepare_orcarouter_codex_home(codex_home: Path):
+    """Create the minimum Codex config needed for an OrcaRouter scan."""
+
+    codex_home.mkdir(parents=True, exist_ok=True)
+    config = codex_home / "config.toml"
+    _atomic_write_text(
+        config,
+        "\n".join(
+            [
+                "[model_providers.orcarouter]",
+                'name = "OrcaRouter"',
+                'base_url = "https://api.orcarouter.ai/v1"',
+                'env_key = "ORCAROUTER_API_KEY"',
                 'wire_api = "responses"',
                 "",
             ]

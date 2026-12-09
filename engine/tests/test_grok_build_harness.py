@@ -93,7 +93,7 @@ def test_grok_build_tool_free_command_and_structured_output(monkeypatch, tmp_pat
         "GROK_TELEMETRY_ENABLED": "true",
     }
 
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         captured["cmd"] = cmd
         captured["prompt"] = prompt
         captured["cwd"] = cwd
@@ -192,7 +192,7 @@ def test_grok_build_snapshot_runner_remaps_grok_home_and_runtime_prompt(monkeypa
         ),
     )
 
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         captured["cmd"] = cmd
         prompt_files = list(home_dir.glob(".open-kritt-grok-prompt.*.txt"))
         captured["prompt_files"] = prompt_files
@@ -244,7 +244,7 @@ def test_grok_build_tool_enabled_uses_bypass_permissions(monkeypatch, tmp_path):
         captured["env"] = env
         return ["docker", "run", *cmd]
 
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         captured["cmd"] = cmd
         return SimpleNamespace(
             stdout=json.dumps({"structuredOutput": payload, "usage": {"input_tokens": 1}}),
@@ -282,7 +282,7 @@ def test_grok_build_tool_enabled_uses_bypass_permissions(monkeypatch, tmp_path):
 
 
 def test_grok_build_auth_error_is_classified(monkeypatch, tmp_path):
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         raise HarnessError(
             "grok-build failed (auth_failed).",
             code="auth_failed",
