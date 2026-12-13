@@ -217,7 +217,7 @@ def vuln(row_id, *, canonical=None, canonical_id=None, rank_value=None, bounty_r
     }
 
 
-def test_output_schema_is_strict_and_multi_output_checked():
+def test_output_schema_validates_cardinality_and_stub_compatibility():
     schema = output_schema('{"name":"string","score":"number","path":"array"}', multi_output=False)
 
     assert schema["properties"][EXTRACTOR_HELPER_FIELD] == {"type": "boolean", "const": True}
@@ -246,8 +246,15 @@ def test_output_schema_is_strict_and_multi_output_checked():
     with pytest.raises(OutputValidationError):
         validate_payload(marked({"stub": True, "stub_explanation": "", "results": []}), schema, multi_output=False)
 
-    with pytest.raises(OutputValidationError):
-        validate_payload(marked({"stub": False, "stub_explanation": "", "results": []}), schema, multi_output=False)
+    empty_payload = marked({"stub": False, "stub_explanation": "", "results": []})
+    assert validate_payload(empty_payload, schema, multi_output=False) == []
+    assert empty_payload["stub"] is True
+    assert empty_payload["stub_explanation"] == "No qualifying results were returned."
+
+    explained_empty_payload = marked({"stub": False, "stub_explanation": "No matching production path.", "results": []})
+    assert validate_payload(explained_empty_payload, schema, multi_output=False) == []
+    assert explained_empty_payload["stub"] is True
+    assert explained_empty_payload["stub_explanation"] == "No matching production path."
 
     with pytest.raises(OutputValidationError):
         validate_payload(
@@ -1041,7 +1048,7 @@ def test_harness_prompt_explains_stub_contract():
     assert "valid successful" in prompt
     assert "does not establish an actual bug" in prompt
     assert "`stub: false` with an empty `results` array" in prompt
-    assert "fails the attempt" in prompt
+    assert "compatibility fallback" in prompt
     assert "multi-output step" in prompt
     assert "The exact JSON Schema" in prompt
     assert EXTRACTOR_HELPER_FIELD in prompt
@@ -1051,7 +1058,7 @@ def test_harness_prompt_explains_stub_contract():
 def test_codex_harness_uses_dangerous_permissions_and_web_search(monkeypatch):
     captured = {}
 
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         captured["cmd"] = cmd
         output_path = Path(cmd[cmd.index("-o") + 1])
         output_path.write_text(
@@ -1084,7 +1091,7 @@ def test_codex_resume_keeps_native_fast_mode(monkeypatch, tmp_path):
     captured = {}
     output_path = tmp_path / "resume-output.json"
 
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         captured["cmd"] = cmd
         output_path.write_text(
             json.dumps(marked({"stub": True, "stub_explanation": "No matching records.", "results": []})),
@@ -1111,7 +1118,7 @@ def test_codex_resume_keeps_native_fast_mode(monkeypatch, tmp_path):
 
 
 def test_codex_harness_extracts_fenced_json_from_text_result(monkeypatch):
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         output_path = Path(cmd[cmd.index("-o") + 1])
         output_path.write_text(
             json.dumps(
@@ -1141,7 +1148,7 @@ def test_codex_harness_extracts_fenced_json_from_text_result(monkeypatch):
 
 
 def test_codex_harness_prefers_marked_json_from_text_result(monkeypatch):
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         output_path = Path(cmd[cmd.index("-o") + 1])
         output_path.write_text(
             json.dumps(
@@ -1171,7 +1178,7 @@ def test_codex_harness_prefers_marked_json_from_text_result(monkeypatch):
 
 
 def test_codex_harness_falls_back_to_jsonl_answer(monkeypatch):
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         output_path = Path(cmd[cmd.index("-o") + 1])
         output_path.write_text(json.dumps({"result": ""}), encoding="utf-8")
         stdout = "\n".join(
@@ -1213,7 +1220,7 @@ def test_codex_harness_falls_back_to_latest_session_file(monkeypatch, tmp_path):
     session_dir = codex_home / "sessions" / "2026" / "06" / "29"
     session_dir.mkdir(parents=True)
 
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         output_path = Path(cmd[cmd.index("-o") + 1])
         output_path.write_text("", encoding="utf-8")
         session_path = session_dir / "rollout.jsonl"
@@ -1275,7 +1282,7 @@ def test_codex_harness_resumes_corrupted_session_for_json(monkeypatch, tmp_path)
     calls = []
     prompts = []
 
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         calls.append(cmd)
         prompts.append(prompt)
         output_path = Path(cmd[cmd.index("-o") + 1])
@@ -1353,7 +1360,7 @@ def test_codex_harness_resumes_corrupted_session_for_json(monkeypatch, tmp_path)
 def test_claude_harness_uses_dangerous_permissions_and_default_tools(monkeypatch, tmp_path):
     captured = {}
 
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         captured["cmd"] = cmd
         captured["timeout"] = timeout
         return SimpleNamespace(
@@ -1410,7 +1417,7 @@ def test_claude_harness_can_route_glm_through_openrouter(monkeypatch, tmp_path):
     captured = {}
     source_schema = output_schema('{"thing":"string"}', multi_output=False)
 
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         captured["cmd"] = cmd
         captured["env"] = env
         payload = marked({"stub": True, "stub_explanation": "No matching records.", "results": []})
@@ -1504,7 +1511,7 @@ def test_claude_openrouter_terminal_stream_error_rejects_partial_json(monkeypatc
         ]
     )
 
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         return SimpleNamespace(stdout=raw_stdout, stderr="", returncode=0)
 
     monkeypatch.setattr(harnesses, "_run_process", fake_run_process)
@@ -1536,7 +1543,7 @@ def test_claude_openrouter_parse_error_carries_raw_output(monkeypatch, tmp_path)
         ]
     )
 
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         return SimpleNamespace(stdout=raw_stdout, stderr="raw stderr", returncode=0)
 
     monkeypatch.setattr(harnesses, "_run_process", fake_run_process)
@@ -1614,7 +1621,7 @@ def test_cursor_harness_routes_grok_openrouter_headless(monkeypatch, tmp_path):
     captured = {}
     payload = marked({"stub": True, "stub_explanation": "No matching records.", "results": []})
 
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         captured["cmd"] = cmd
         captured["prompt"] = prompt
         captured["cwd"] = cwd
@@ -1670,7 +1677,7 @@ def test_tool_harness_docker_runner_is_root_writable_and_internet_enabled(monkey
     original_which = shutil.which
     monkeypatch.setattr(harnesses.shutil, "which", lambda name: "docker" if name == "docker" else original_which(name))
 
-    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None, **_kwargs):
         captured["cmd"] = cmd
         captured["cwd"] = cwd
         captured["env"] = env
@@ -1752,6 +1759,8 @@ def test_harness_process_errors_do_not_echo_command_or_provider_output(monkeypat
 @pytest.mark.parametrize(
     ("provider_output", "expected_code", "retryable"),
     [
+        ('{"error":{"code":"error_max_budget_usd"}}', "budget_exceeded", False),
+        ("The CLI reached maximum budget before returning JSON", "budget_exceeded", False),
         ('{"error":{"code":"invalid_json_schema"}}', "invalid_output_schema", False),
         ('{"error":{"type":"authentication_error"},"status":401}', "auth_failed", False),
         ('{"error":{"code":"model_not_found"}}', "model_unavailable", False),

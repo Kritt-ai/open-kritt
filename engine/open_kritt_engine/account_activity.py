@@ -8,6 +8,7 @@ API_ACCOUNT_KEYS = {
     "codex": ("CODEX_API_KEY", "OPENAI_API_KEY"),
     "claude": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
     "openrouter": ("OPENROUTER_API_KEY",),
+    "orcarouter": ("ORCAROUTER_API_KEY",),
     "xai": ("XAI_API_KEY",),
     "deepseek": ("DEEPSEEK_API_KEY",),
 }

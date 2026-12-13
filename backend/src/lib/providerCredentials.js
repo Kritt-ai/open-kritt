@@ -45,9 +45,16 @@ export const PROVIDER_DEFINITIONS = {
     description: 'DeepSeek models through the Codex harness, with model discovery and API checks.',
     management: 'api_key',
   },
+  orcarouter: {
+    label: 'OrcaRouter',
+    envKeys: ['ORCAROUTER_API_KEY'],
+    credentialLabel: 'OrcaRouter API key',
+    description: 'OrcaRouter models through Claude Code or Responses-compatible models through Codex.',
+    management: 'api_key',
+  },
 };
 
-const MANAGED_CREDENTIAL_PROVIDERS = new Set(['openrouter', 'xai', 'deepseek']);
+const MANAGED_CREDENTIAL_PROVIDERS = new Set(['openrouter', 'xai', 'deepseek', 'orcarouter']);
 
 const MAX_CREDENTIAL_LENGTH = 16 * 1024;
 let writeQueue = Promise.resolve();

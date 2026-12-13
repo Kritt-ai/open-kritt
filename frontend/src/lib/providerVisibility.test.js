@@ -13,18 +13,37 @@ import {
 function fixture() {
   const values = new Map();
   const events = new EventTarget();
-  const storage = () => ({ getItem: (key) => values.get(key), setItem: (key, value) => values.set(key, value) });
-  return { values, events, storage, store: createProviderVisibilityStore({ storage, events }) };
+  const storage = () => ({
+    getItem: (key) => values.get(key),
+    setItem: (key, value) => values.set(key, value),
+  });
+  return {
+    values,
+    events,
+    storage,
+    store: createProviderVisibilityStore({ storage, events }),
+  };
 }
 
 describe('provider presentation preferences', () => {
   it('shows all supported providers by default and recovers from malformed storage', () => {
     for (const value of [undefined, null, 'broken', '{}', '{"version":2,"visible":[]}']) {
-      expect(parseProviderVisibility(value)).toEqual(['codex', 'claude', 'openrouter', 'xai', 'deepseek']);
+      expect(parseProviderVisibility(value)).toEqual([
+        'codex',
+        'claude',
+        'openrouter',
+        'xai',
+        'deepseek',
+        'orcarouter',
+      ]);
     }
     expect(parseProviderVisibility('{"version":1,"visible":[]}')).toEqual([]);
     expect(parseProviderVisibility('{"version":1,"visible":["codex","claude"]}')).toEqual(['codex', 'claude']);
-    const html = renderToStaticMarkup(createElement(ProviderSelect, { configuredProviders: ['codex', 'openrouter'] }));
+    const html = renderToStaticMarkup(
+      createElement(ProviderSelect, {
+        configuredProviders: ['codex', 'openrouter'],
+      })
+    );
     expect(html).toContain('>Codex</option>');
     expect(html).toContain('>Claude Code — add in Accounts</option>');
     expect(html).toContain('>OpenRouter</option>');
@@ -34,7 +53,10 @@ describe('provider presentation preferences', () => {
 
   it('shows, hides, and persists choices without touching accounts or selected values', () => {
     const { store, storage, events, values } = fixture();
-    const selection = Object.freeze({ provider: 'openrouter', model: 'example/text-model' });
+    const selection = Object.freeze({
+      provider: 'openrouter',
+      model: 'example/text-model',
+    });
     const providers = Object.freeze(['codex', 'claude', 'openrouter', 'xai']);
     store.setVisible('xai', false);
     store.setVisible('openrouter', true);
@@ -44,6 +66,7 @@ describe('provider presentation preferences', () => {
       'claude',
       'openrouter',
       'deepseek',
+      'orcarouter',
     ]);
     store.setVisible('openrouter', false);
     expect(visibleProviderIds(providers, store.getSnapshot().visible, selection.provider)).toEqual([
@@ -51,7 +74,10 @@ describe('provider presentation preferences', () => {
       'claude',
       'openrouter',
     ]);
-    expect(selection).toEqual({ provider: 'openrouter', model: 'example/text-model' });
+    expect(selection).toEqual({
+      provider: 'openrouter',
+      model: 'example/text-model',
+    });
     expect([...values.keys()]).toEqual([PROVIDER_VISIBILITY_KEY]);
     store.setVisible('unknown', true);
     expect(store.getSnapshot().visible).not.toContain('unknown');
@@ -101,7 +127,7 @@ describe('provider presentation preferences', () => {
     const cleared = new Event('storage');
     Object.defineProperty(cleared, 'key', { value: null });
     events.dispatchEvent(cleared);
-    expect(store.getSnapshot().visible).toEqual(['codex', 'claude', 'openrouter', 'xai', 'deepseek']);
+    expect(store.getSnapshot().visible).toEqual(['codex', 'claude', 'openrouter', 'xai', 'deepseek', 'orcarouter']);
     unsubscribe();
     expect(calls).toBe(3);
   });
@@ -112,8 +138,11 @@ describe('provider presentation preferences', () => {
         throw new Error('blocked');
       },
     });
-    expect(store.getSnapshot().visible).toEqual(['codex', 'claude', 'openrouter', 'xai', 'deepseek']);
+    expect(store.getSnapshot().visible).toEqual(['codex', 'claude', 'openrouter', 'xai', 'deepseek', 'orcarouter']);
     store.setVisible('deepseek', false);
-    expect(store.getSnapshot()).toEqual({ visible: ['codex', 'claude', 'openrouter', 'xai'], persistenceError: true });
+    expect(store.getSnapshot()).toEqual({
+      visible: ['codex', 'claude', 'openrouter', 'xai', 'orcarouter'],
+      persistenceError: true,
+    });
   });
 });

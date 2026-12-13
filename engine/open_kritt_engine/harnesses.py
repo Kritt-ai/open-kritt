@@ -3,8 +3,10 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 import time
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
@@ -24,6 +26,7 @@ from .schema import EXTRACTOR_HELPER_FIELD
 NON_RETRYABLE_HARNESS_FAILURES = frozenset(
     {
         "auth_failed",
+        "budget_exceeded",
         "configuration_error",
         "cyber_safety_blocked",
         "invalid_output_schema",
@@ -32,6 +35,12 @@ NON_RETRYABLE_HARNESS_FAILURES = frozenset(
         "model_unavailable",
         "quota_exceeded",
         "start_failed",
+        "cancelled",
+        # A timed-out tool/model run has already consumed its provider request
+        # budget. Retrying the same prompt and workspace immediately repeats
+        # the expensive runaway path, so the caller must narrow the workflow
+        # or resume explicitly instead of spending another automatic attempt.
+        "timeout",
     }
 )
 CAPACITY_RATE_LIMIT_FAILURES = frozenset({"provider_throttled", "subagent_limited", "runner_resource_limited"})
@@ -43,6 +52,10 @@ HARNESS_FAILURE_MESSAGES = {
         "Reconfigure this provider with ./kritt setup and try again."
     ),
     "configuration_error": "The model harness configuration is invalid. Check the engine logs and provider settings.",
+    "budget_exceeded": (
+        "The harness stopped because its per-run budget cap was reached before a structured result was returned. "
+        "Increase OPEN_KRITT_ORCAROUTER_CLAUDE_MAX_BUDGET_USD or narrow the workflow, then retry."
+    ),
     "cyber_safety_blocked": (
         "The model provider blocked this request under its cybersecurity safety policy. "
         "Use an account with approved cyber access or another provider/model."
@@ -84,7 +97,11 @@ HARNESS_FAILURE_MESSAGES = {
     ),
     "rate_limited": "The model provider is rate limiting generation requests. Wait and try again.",
     "start_failed": "The configured model harness could not be started. Rebuild or restart the engine and try again.",
-    "timeout": "Generation timed out before the model provider returned a draft. Try again or choose a faster model.",
+    "cancelled": "The scan was stopped while the model process was still running.",
+    "timeout": (
+        "The harness timed out before returning a result. Review the saved output to see whether "
+        "the delay came from the model provider or the runner."
+    ),
     "runner_resource_limited": (
         "The runner was killed. Exit 137 alone does not establish the cause: a memory limit, "
         "system pressure, or an external stop may be responsible. Check Docker/container events "
@@ -183,6 +200,8 @@ TOOL_FREE_CODEX_DISABLED_FEATURES = (
 OPENROUTER_CLAUDE_BASE_URL = "https://openrouter.ai/api"
 OPENROUTER_CURSOR_BASE_URL = "https://openrouter.ai/api/v1/cursor"
 OPENROUTER_CODEX_BASE_URL = "https://openrouter.ai/api/v1"
+ORCAROUTER_CODEX_BASE_URL = "https://api.orcarouter.ai/v1"
+ORCAROUTER_CLAUDE_BASE_URL = "https://api.orcarouter.ai"
 DEEPSEEK_CODEX_BASE_URL = "https://api.deepseek.com"
 DEEPSEEK_CODEX_MODEL_CATALOG = "/app/open_kritt_engine/deepseek_models.json"
 OPENROUTER_MODEL_ALIASES = {
@@ -203,7 +222,7 @@ CLAUDE_MODEL_ALIASES = {
     "opus-4.8": "claude-opus-4-8",
 }
 DEFAULT_MODEL_PROVIDER = "openrouter"
-MODEL_PROVIDERS = {"codex", "claude", "openrouter", "xai", "deepseek"}
+MODEL_PROVIDERS = {"codex", "claude", "openrouter", "xai", "deepseek", "orcarouter"}
 GROK_BUILD_THINKING_EFFORTS = frozenset({"low", "medium", "high", "xhigh"})
 DEFAULT_GROK_BUILD_MODEL = "grok-4.6"
 GROK_BUILD_RUNTIME_ENV = {
@@ -241,6 +260,22 @@ CLAUDE_WORKSPACE_SYSTEM_PROMPT = (
     "Use only files under the current working directory and dependency paths listed in WORKSPACE.json. "
     "Do not search from filesystem root (/), /data, /root, /home, or other global paths. "
     "Use Claude Code file-search tools scoped to the workspace instead of broad shell traversal."
+)
+# OrcaRouter's Claude-compatible endpoint can keep a tool-planning turn open for
+# a long time when the full Claude tool set is exposed.  Scan prompts only need
+# read-only repository inspection; shell, edit, web, and sub-agent tools add no
+# evidence and can create unbounded tool loops.  Keep this allowlist narrow and
+# make the turn budget explicit for this provider.
+ORCAROUTER_CLAUDE_TOOLS = "Read,Glob,Grep"
+# A bounded per-step budget prevents a provider-side tool loop from consuming
+# the full harness timeout.  Keep it configurable because Orca's token pricing
+# and tool-call overhead vary by model and workflow; a cap that is too low
+# causes the CLI to exit with `error_max_budget_usd` before emitting JSON.
+ORCAROUTER_CLAUDE_MAX_BUDGET_USD = os.environ.get("OPEN_KRITT_ORCAROUTER_CLAUDE_MAX_BUDGET_USD", "0.50")
+ORCAROUTER_WORKSPACE_SYSTEM_PROMPT = (
+    f"{CLAUDE_WORKSPACE_SYSTEM_PROMPT} "
+    "For this OrcaRouter scan, use only the provided read-only file tools and no more than 12 tool calls. "
+    "After inspecting the requested scope, return the required structured response immediately."
 )
 TRUE_ENV_VALUES = {"1", "true", "yes", "on"}
 CLAUDE_RUNNER_WORKDIR = "/workspace"
@@ -523,6 +558,16 @@ def _classify_harness_output(output: str, *, provider: str | None = None) -> str
     if any(
         value in normalized
         for value in (
+            "error_max_budget_usd",
+            "max_budget_usd",
+            "reached maximum budget",
+            "maximum budget exceeded",
+        )
+    ):
+        return "budget_exceeded"
+    if any(
+        value in normalized
+        for value in (
             "authentication_error",
             "invalid_api_key",
             "invalid api key",
@@ -613,7 +658,11 @@ def _classify_harness_output(output: str, *, provider: str | None = None) -> str
             "quota temporarily exceeded",
         )
     )
-    if rate_limit_signal or _has_http_status(normalized, 429) or (provider == "openrouter" and quota_signal):
+    if (
+        rate_limit_signal
+        or _has_http_status(normalized, 429)
+        or (provider in {"openrouter", "orcarouter"} and quota_signal)
+    ):
         return "rate_limited"
     if quota_signal:
         return "quota_exceeded"
@@ -730,7 +779,29 @@ def _uses_openrouter(cmd: list[str], env: dict[str, str]) -> bool:
     return "openrouter.ai" in command or 'model_provider="openrouter"' in command
 
 
-def _run_process(cmd, prompt, cwd, timeout, env=None):
+def _terminate_process(process: subprocess.Popen) -> None:
+    """Terminate a harness process and its children without leaving a runner behind."""
+
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except (AttributeError, OSError):
+        with suppress(OSError):
+            process.terminate()
+    try:
+        process.wait(timeout=2)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (AttributeError, OSError):
+        with suppress(OSError):
+            process.kill()
+    with suppress(Exception):
+        process.wait(timeout=2)
+
+
+def _run_process(cmd, prompt, cwd, timeout, env=None, cancel_event=None):
     harness = _command_harness(cmd)
     process_env = env if env is not None else _base_env()
     process_cmd = _unprivileged_process_command(cmd, process_env)
@@ -746,38 +817,96 @@ def _run_process(cmd, prompt, cwd, timeout, env=None):
             tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as stdout_file,
             tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as stderr_file,
         ):
-            try:
-                completed = subprocess.run(
+            if cancel_event is None:
+                try:
+                    completed = subprocess.run(
+                        process_cmd,
+                        input=prompt,
+                        cwd=cwd,
+                        env=process_env,
+                        text=True,
+                        stdout=stdout_file,
+                        stderr=stderr_file,
+                        timeout=timeout,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    stdout_file.seek(0)
+                    stderr_file.seek(0)
+                    raise HarnessError(
+                        "Harness timed out before returning a result.",
+                        output=HarnessOutput(
+                            stdout=stdout_file.read() or _output_text(exc.stdout),
+                            stderr=stderr_file.read() or _output_text(exc.stderr),
+                        ),
+                        code="timeout",
+                        harness=harness,
+                    ) from exc
+                stdout_file.seek(0)
+                stderr_file.seek(0)
+                proc = subprocess.CompletedProcess(
                     process_cmd,
-                    input=prompt,
+                    completed.returncode,
+                    getattr(completed, "stdout", None) or stdout_file.read(),
+                    getattr(completed, "stderr", None) or stderr_file.read(),
+                )
+            else:
+                process = subprocess.Popen(
+                    process_cmd,
+                    stdin=subprocess.PIPE,
                     cwd=cwd,
                     env=process_env,
                     text=True,
                     stdout=stdout_file,
                     stderr=stderr_file,
-                    timeout=timeout,
-                    check=False,
+                    start_new_session=True,
                 )
-            except subprocess.TimeoutExpired as exc:
+                communicate_error = None
+
+                def communicate() -> None:
+                    nonlocal communicate_error
+                    try:
+                        process.communicate(input=prompt)
+                    except BaseException as exc:  # pragma: no cover - surfaced by the main thread
+                        communicate_error = exc
+
+                communicate_thread = threading.Thread(target=communicate, daemon=True)
+                communicate_thread.start()
+                deadline = time.monotonic() + max(0.0, float(timeout))
+                while communicate_thread.is_alive():
+                    if cancel_event.is_set():
+                        _terminate_process(process)
+                        communicate_thread.join(timeout=2)
+                        stdout_file.seek(0)
+                        stderr_file.seek(0)
+                        raise HarnessError(
+                            "Harness cancelled because the scan was stopped.",
+                            output=HarnessOutput(stdout=stdout_file.read(), stderr=stderr_file.read()),
+                            code="cancelled",
+                            harness=harness,
+                        )
+                    if time.monotonic() >= deadline:
+                        _terminate_process(process)
+                        communicate_thread.join(timeout=2)
+                        stdout_file.seek(0)
+                        stderr_file.seek(0)
+                        raise HarnessError(
+                            "Harness timed out before returning a result.",
+                            output=HarnessOutput(stdout=stdout_file.read(), stderr=stderr_file.read()),
+                            code="timeout",
+                            harness=harness,
+                        )
+                    communicate_thread.join(timeout=0.1)
+                if communicate_error is not None:
+                    raise communicate_error
                 stdout_file.seek(0)
                 stderr_file.seek(0)
-                raise HarnessError(
-                    "Harness timed out before returning a result.",
-                    output=HarnessOutput(
-                        stdout=stdout_file.read() or _output_text(exc.stdout),
-                        stderr=stderr_file.read() or _output_text(exc.stderr),
-                    ),
-                    code="timeout",
-                    harness=harness,
-                ) from exc
-            stdout_file.seek(0)
-            stderr_file.seek(0)
-            proc = subprocess.CompletedProcess(
-                process_cmd,
-                completed.returncode,
-                getattr(completed, "stdout", None) or stdout_file.read(),
-                getattr(completed, "stderr", None) or stderr_file.read(),
-            )
+                proc = subprocess.CompletedProcess(
+                    process_cmd,
+                    process.returncode,
+                    stdout_file.read(),
+                    stderr_file.read(),
+                )
     except OSError as exc:
         raise HarnessError(
             "Harness could not be started.",
@@ -803,7 +932,14 @@ def _run_process(cmd, prompt, cwd, timeout, env=None):
             harness=harness,
             exit_code=proc.returncode,
             output_artifact=_process_output(proc),
-            provider="openrouter" if _uses_openrouter(cmd, process_env) else None,
+            provider=(
+                "orcarouter"
+                if "api.orcarouter.ai" in " ".join(cmd)
+                or process_env.get("ANTHROPIC_BASE_URL") == ORCAROUTER_CLAUDE_BASE_URL
+                else "openrouter"
+                if _uses_openrouter(cmd, process_env)
+                else None
+            ),
         )
     return proc
 
@@ -981,6 +1117,7 @@ def _scan_docker_command(
         "CODEX_API_KEY",
         "OPENAI_API_KEY",
         "OPENROUTER_API_KEY",
+        "ORCAROUTER_API_KEY",
         "XAI_API_KEY",
         "ANTHROPIC_BASE_URL",
         "ANTHROPIC_AUTH_TOKEN",
@@ -1106,6 +1243,14 @@ def scan_model_provider(scan: dict[str, Any], fallback: str | None = None) -> st
     )
 
 
+def _append_orcarouter_codex_config(command: list[str]) -> None:
+    command.extend(["-c", 'model_providers.orcarouter.name="OrcaRouter"'])
+    command.extend(["-c", f'model_providers.orcarouter.base_url="{ORCAROUTER_CODEX_BASE_URL}"'])
+    command.extend(["-c", 'model_providers.orcarouter.env_key="ORCAROUTER_API_KEY"'])
+    command.extend(["-c", 'model_providers.orcarouter.wire_api="responses"'])
+    command.extend(["-c", 'web_search="disabled"'])
+
+
 def _append_deepseek_codex_config(command: list[str]) -> None:
     """Add the fixed, non-secret Codex provider definition for DeepSeek."""
 
@@ -1121,8 +1266,8 @@ def claude_model_provider(
     model: str, env: dict[str, str] | None = None, model_provider: str | None = None
 ) -> str | None:
     requested_provider = normalize_model_provider(model_provider)
-    if requested_provider == "openrouter":
-        return "openrouter"
+    if requested_provider in {"openrouter", "orcarouter"}:
+        return requested_provider
     if requested_provider:
         return None
     actual_env = env or os.environ
@@ -1139,12 +1284,14 @@ def claude_model_provider(
 def _claude_model_name(model: str, env: dict[str, str], model_provider: str | None = None) -> str:
     if claude_model_provider(model, env, model_provider) == "openrouter":
         return OPENROUTER_MODEL_ALIASES.get(model, model)
+    if normalize_model_provider(model_provider) == "orcarouter":
+        return model
     return CLAUDE_MODEL_ALIASES.get(model, model)
 
 
 def _apply_claude_host_auth_home(env: dict[str, str], provider: str | None) -> dict[str, str]:
     auth_home = env.get("ENGINE_CLAUDE_AUTH_HOME") or os.getenv("ENGINE_CLAUDE_AUTH_HOME")
-    if provider == "openrouter" or not auth_home or _env_enabled("ENGINE_CLAUDE_DOCKER_RUNNER"):
+    if provider in {"openrouter", "orcarouter"} or not auth_home or _env_enabled("ENGINE_CLAUDE_DOCKER_RUNNER"):
         return env
     actual_env = dict(env)
     auth_home = str(Path(auth_home).expanduser())
@@ -1172,6 +1319,14 @@ def _claude_env(env: dict[str, str], model: str, model_provider: str | None = No
         actual_env["ANTHROPIC_API_KEY"] = ""
         for key in CLAUDE_OPENROUTER_MODEL_ENV_KEYS:
             actual_env[key] = routed_model
+    if claude_model_provider(model, actual_env, model_provider) == "orcarouter":
+        if not actual_env.get("ORCAROUTER_API_KEY"):
+            raise HarnessError("ORCAROUTER_API_KEY is required when model provider is orcarouter")
+        actual_env["ANTHROPIC_BASE_URL"] = ORCAROUTER_CLAUDE_BASE_URL
+        actual_env["ANTHROPIC_AUTH_TOKEN"] = actual_env["ORCAROUTER_API_KEY"]
+        actual_env["ANTHROPIC_API_KEY"] = ""
+        for key in CLAUDE_OPENROUTER_MODEL_ENV_KEYS:
+            actual_env[key] = model
     return actual_env
 
 
@@ -1642,7 +1797,8 @@ def _resume_json_prompt(schema: dict[str, Any]) -> str:
         "an actual bug; do not invent a result to avoid using `stub`.\n"
         "If there are findings, set `stub` to false, set `stub_explanation` to an empty string, "
         "and put at least one record in `results`. Never return `stub: false` with an empty `results` "
-        "array; that is invalid and fails the attempt.\n"
+        "array; the engine has a compatibility fallback for that provider mismatch, but `stub: true` "
+        "is the required form.\n"
         "Do not include markdown fences, commentary, XML/thinking tags, or any text outside the JSON object.\n\n"
         "The exact JSON Schema you must satisfy is:\n"
         "```json\n"
@@ -1675,7 +1831,7 @@ def codex_exec_command(
         model = OPENROUTER_MODEL_ALIASES.get(model, model)
     command = ["codex"]
     selected_provider = normalize_model_provider(model_provider)
-    if allow_tools and selected_provider != "deepseek":
+    if allow_tools and selected_provider not in {"deepseek", "orcarouter"}:
         command.append("--search")
     command.extend(["exec", "--json", "-C", repo_dir, "-m", model])
     if allow_tools:
@@ -1706,6 +1862,8 @@ def codex_exec_command(
         command.extend(["-c", f'model_providers.openrouter.base_url="{OPENROUTER_CODEX_BASE_URL}"'])
         command.extend(["-c", 'model_providers.openrouter.env_key="OPENROUTER_API_KEY"'])
         command.extend(["-c", 'model_providers.openrouter.wire_api="responses"'])
+    if cli_model_provider == "orcarouter":
+        _append_orcarouter_codex_config(command)
     if cli_model_provider == "deepseek":
         _append_deepseek_codex_config(command)
     if cli_model_provider:
@@ -1750,10 +1908,13 @@ class CodexHarness:
         env: dict[str, str] | None = None,
         allow_tools: bool = True,
         runner_image: str | None = None,
+        cancel_event=None,
     ) -> HarnessResult:
         usage = self.cli_gate.use() if self.cli_gate is not None else nullcontext()
         with usage:
-            return self._run(prompt, schema, repo_dir, model, thinking_effort, env, allow_tools, runner_image)
+            return self._run(
+                prompt, schema, repo_dir, model, thinking_effort, env, allow_tools, runner_image, cancel_event
+            )
 
     def _run(
         self,
@@ -1765,6 +1926,7 @@ class CodexHarness:
         env: dict[str, str] | None,
         allow_tools: bool,
         runner_image: str | None,
+        cancel_event=None,
     ) -> HarnessResult:
         actual_env = env if env is not None else _base_env()
         temp_parent = actual_env.get("HOME")
@@ -1798,7 +1960,7 @@ class CodexHarness:
                     memory_reservation_mb=self.runner_memory_reservation_mb,
                 )
             started_at = time.time()
-            proc = _run_process(cmd, prompt, repo_dir, self.timeout_seconds, env=actual_env)
+            proc = _run_process(cmd, prompt, repo_dir, self.timeout_seconds, env=actual_env, cancel_event=cancel_event)
             output_files = {}
             raw_output_file = _read_output_file(output_path)
             if raw_output_file is not None:
@@ -1837,6 +1999,7 @@ class CodexHarness:
                             thinking_effort=thinking_effort,
                             env=actual_env,
                             runner_image=runner_image,
+                            cancel_event=cancel_event,
                         )
                         parsed_payload = resume_result.payload
                         usage = resume_result.usage or usage
@@ -1871,7 +2034,7 @@ class CodexHarness:
                     output_artifact=process_output,
                     provider=(
                         normalize_model_provider(self.model_provider)
-                        if normalize_model_provider(self.model_provider) in {"openrouter", "deepseek"}
+                        if normalize_model_provider(self.model_provider) in {"openrouter", "deepseek", "orcarouter"}
                         else None
                     ),
                 ) from payload_error
@@ -1889,6 +2052,7 @@ class CodexHarness:
         thinking_effort: str | None,
         env: dict[str, str],
         runner_image: str | None = None,
+        cancel_event=None,
     ) -> HarnessResult:
         cmd = [
             "codex",
@@ -1910,6 +2074,8 @@ class CodexHarness:
             self.codex_model_provider,
             allow_tools=True,
         )
+        if cli_model_provider == "orcarouter":
+            _append_orcarouter_codex_config(cmd)
         if cli_model_provider == "deepseek":
             _append_deepseek_codex_config(cmd)
         if cli_model_provider:
@@ -1926,7 +2092,14 @@ class CodexHarness:
             memory_reservation_mb=self.runner_memory_reservation_mb,
         )
         started_at = time.time()
-        proc = _run_process(cmd, _resume_json_prompt(schema), repo_dir, self.timeout_seconds, env=env)
+        proc = _run_process(
+            cmd,
+            _resume_json_prompt(schema),
+            repo_dir,
+            self.timeout_seconds,
+            env=env,
+            cancel_event=cancel_event,
+        )
         output_files = {}
         raw_output_file = _read_output_file(output_path)
         if raw_output_file is not None:
@@ -1961,7 +2134,7 @@ class CodexHarness:
                 output_artifact=process_output,
                 provider=(
                     normalize_model_provider(self.model_provider)
-                    if normalize_model_provider(self.model_provider) in {"openrouter", "deepseek"}
+                    if normalize_model_provider(self.model_provider) in {"openrouter", "deepseek", "orcarouter"}
                     else None
                 ),
             ) from payload_error
@@ -1996,12 +2169,16 @@ class ClaudeHarness:
         env: dict[str, str] | None = None,
         allow_tools: bool = True,
         runner_image: str | None = None,
+        cancel_event=None,
     ) -> HarnessResult:
         base_env = env if env is not None else _base_env()
         provider = claude_model_provider(model, base_env, self.model_provider)
         actual_env = _claude_env(base_env, model, self.model_provider)
         actual_env = _apply_claude_host_auth_home(actual_env, provider)
         model = _claude_model_name(model, actual_env, self.model_provider)
+        workspace_system_prompt = (
+            ORCAROUTER_WORKSPACE_SYSTEM_PROMPT if provider == "orcarouter" else CLAUDE_WORKSPACE_SYSTEM_PROMPT
+        )
         cmd = [
             "claude",
             "-p",
@@ -2011,9 +2188,13 @@ class ClaudeHarness:
             "--input-format",
             "text",
             "--output-format",
+            # OrcaRouter speaks the Claude-compatible API, but its stream can
+            # remain open after a complete structured result is available.
+            # Use Claude's finite JSON envelope so the process can terminate
+            # normally and the existing JSON extractor can validate it.
             "stream-json" if provider == "openrouter" else "json",
             "--append-system-prompt",
-            CLAUDE_WORKSPACE_SYSTEM_PROMPT if allow_tools else CLAUDE_GENERATION_SYSTEM_PROMPT,
+            workspace_system_prompt if allow_tools else CLAUDE_GENERATION_SYSTEM_PROMPT,
         ]
         if provider == "openrouter":
             cmd.extend(
@@ -2030,12 +2211,21 @@ class ClaudeHarness:
                 ]
             )
         if allow_tools:
-            cmd.extend(["--dangerously-skip-permissions", "--tools", "default"])
+            tool_set = ORCAROUTER_CLAUDE_TOOLS if provider == "orcarouter" else "default"
+            cmd.extend(["--dangerously-skip-permissions", "--tools", tool_set])
+            if provider == "orcarouter":
+                # Do not let repository-controlled Claude settings, MCP
+                # servers, or hooks add work outside the bounded scan prompt.
+                # The repo is data under review, not a source of harness
+                # configuration.
+                cmd.extend(["--strict-mcp-config", "--setting-sources", ""])
         else:
             # No tools, MCP configuration, or user/project settings are loaded for
             # untrusted generation requests. The response is schema-only text.
             cmd.extend(["--tools", "", "--permission-mode", "dontAsk", "--strict-mcp-config", "--setting-sources", ""])
         cmd.extend(["--json-schema", json.dumps(_claude_json_schema(schema))])
+        if provider == "orcarouter":
+            cmd.extend(["--max-budget-usd", ORCAROUTER_CLAUDE_MAX_BUDGET_USD])
         if provider == "openrouter":
             cmd.extend(["--include-partial-messages", "--verbose"])
         if thinking_effort and thinking_effort != "default":
@@ -2053,12 +2243,15 @@ class ClaudeHarness:
             else cmd
         )
         timeout_seconds = self.timeout_seconds
-        if provider != "openrouter":
+        if provider not in {"openrouter", "orcarouter"}:
             timeout_seconds = claude_oauth_timeout_seconds(
                 actual_env.get(CLAUDE_OAUTH_EXPIRY_ENV),
                 timeout_seconds,
             )
-        proc = _run_process(run_cmd, prompt, repo_dir, timeout_seconds, env=actual_env)
+        process_kwargs = {"env": actual_env}
+        if cancel_event is not None:
+            process_kwargs["cancel_event"] = cancel_event
+        proc = _run_process(run_cmd, prompt, repo_dir, timeout_seconds, **process_kwargs)
         process_output = _process_output(proc)
         if provider == "openrouter":
             try:
@@ -2155,6 +2348,7 @@ class CursorHarness:
         env: dict[str, str] | None = None,
         allow_tools: bool = True,
         runner_image: str | None = None,
+        cancel_event=None,
     ) -> HarnessResult:
         if not allow_tools:
             raise HarnessError(
@@ -2188,7 +2382,7 @@ class CursorHarness:
             memory_limit_mb=self.runner_memory_mb,
             memory_reservation_mb=self.runner_memory_reservation_mb,
         )
-        proc = _run_process(cmd, prompt, repo_dir, self.timeout_seconds, env=actual_env)
+        proc = _run_process(cmd, prompt, repo_dir, self.timeout_seconds, env=actual_env, cancel_event=cancel_event)
         process_output = _process_output(proc)
         try:
             payload, usage = _extract_json_from_cursor_json(proc.stdout)
@@ -2295,6 +2489,7 @@ class GrokBuildHarness:
         env: dict[str, str] | None = None,
         allow_tools: bool = True,
         runner_image: str | None = None,
+        cancel_event=None,
     ) -> HarnessResult:
         actual_env = dict(env if env is not None else _base_env())
         # These are scanner-enforced settings, not user configuration: hostile
@@ -2363,7 +2558,7 @@ class GrokBuildHarness:
                 else cmd
             )
             # Prompt content is already on disk; do not also send it on stdin.
-            proc = _run_process(run_cmd, "", repo_dir, self.timeout_seconds, env=actual_env)
+            proc = _run_process(run_cmd, "", repo_dir, self.timeout_seconds, env=actual_env, cancel_event=cancel_event)
             process_output = _process_output(
                 proc,
                 files={

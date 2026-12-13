@@ -4,6 +4,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 EXTRACTOR_HELPER_FIELD = "_kritt_extractor_helper"
+NO_RESULT_STUB_EXPLANATION = "No qualifying results were returned."
 
 FIELD_TYPE_MAP = {
     "string": {"type": "string"},
@@ -96,7 +97,11 @@ def validate_payload(payload: Any, schema: dict[str, Any], multi_output: bool) -
     if payload["stub"] and not payload["stub_explanation"].strip():
         raise OutputValidationError("stub=true requires a non-empty stub_explanation")
     if not payload["stub"] and not results:
-        raise OutputValidationError("stub=false requires at least one result")
+        # Treat the narrow no-result mismatch as a successful stub. Some
+        # providers return an empty result set but forget to set stub=true.
+        payload["stub"] = True
+        if not payload["stub_explanation"].strip():
+            payload["stub_explanation"] = NO_RESULT_STUB_EXPLANATION
     if not multi_output and len(results) > 1:
         raise OutputValidationError("single-output step returned more than one result")
     return results

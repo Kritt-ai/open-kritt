@@ -1664,9 +1664,12 @@ class Worker:
                     )
                     usage = result.usage
                     codex_session_id = result.codex_session_id
+                    rows = validate_payload(result.payload, schema, step.multi_output)
+                    # Persist the normalized stub fields after payload
+                    # validation so no-result provider responses are reflected
+                    # consistently in metadata and result state.
                     payload_stub = bool(result.payload.get("stub"))
                     stub_explanation = (result.payload.get("stub_explanation") or "").strip() or None
-                    rows = validate_payload(result.payload, schema, step.multi_output)
                     run_time_ms = int((now_utc() - started).total_seconds() * 1000)
                     with self.db.connect() as conn:
                         self.db.update_metadata(

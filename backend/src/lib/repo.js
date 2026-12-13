@@ -381,6 +381,19 @@ export function knownError(value) {
       preserveMessage: true,
     };
   }
+  if (
+    lower.includes('diagnostic: budget_exceeded') ||
+    lower.includes('error_max_budget_usd') ||
+    lower.includes('reached maximum budget')
+  ) {
+    return {
+      key: 'budget_exceeded',
+      title: 'Per-run budget reached',
+      message:
+        'The harness reached its configured per-run budget before returning a result. Increase the OrcaRouter Claude budget or narrow the workflow, then resume.',
+      preserveMessage: true,
+    };
+  }
   if (lower.includes('diagnostic: provider_throttled')) {
     return {
       key: 'provider_throttled',

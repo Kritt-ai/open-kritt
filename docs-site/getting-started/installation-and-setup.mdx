@@ -88,9 +88,6 @@ with the reason when they cannot:
 Startup notices omit raw diagnostic output and configuration values. Interactive login,
 image builds, and application startup are not limited by the diagnostic timeout.
 
-Before this check existed, a stopped or outdated Docker surfaced only as a login that
-saved nothing.
-
 If Docker requires `sudo`, configure [non-root Docker access](https://docs.docker.com/engine/install/linux-postinstall/)
 or use [rootless Docker](https://docs.docker.com/engine/security/rootless/) before running
 the open·kritt CLI.
@@ -160,6 +157,8 @@ You need **one** of the following options to create scans:
 | [`CODEX_API_KEY`](/ai-provider-setup/codex) | Use the same kind of OpenAI Platform key as a direct Codex execution override. |
 | [`ANTHROPIC_API_KEY`](/ai-provider-setup/claude-code) | Use Claude Code with Anthropic API billing. |
 | [`OPENROUTER_API_KEY`](/ai-provider-setup/openrouter) | Route a compatible model through OpenRouter. |
+| [`ORCAROUTER_API_KEY`](/ai-provider-setup/orcarouter) | Use OrcaRouter models through Claude Code or Responses-compatible models through Codex. |
+| [`OPEN_KRITT_ORCAROUTER_CLAUDE_MAX_BUDGET_USD`](/ai-provider-setup/orcarouter) | Per-generation Claude Code budget cap for OrcaRouter; defaults to `0.50` USD. |
 
 `GITHUB_TOKEN` is separate from model access. Add it only when the scan needs to clone a
 private GitHub repository or dependency.

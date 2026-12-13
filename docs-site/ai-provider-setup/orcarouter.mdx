@@ -1,0 +1,39 @@
+---
+title: OrcaRouter
+description: Configure OrcaRouter API access and choose a compatible harness.
+---
+
+OrcaRouter is an optional API-key provider. Add your key from **Accounts → OrcaRouter**,
+use `./kritt setup`, or set `ORCAROUTER_API_KEY` in your local `.env` and recreate the
+backend and engine services. Credentials saved in Accounts are available to new jobs
+immediately and are never included in API responses.
+
+The engine refreshes the authenticated `https://api.orcarouter.ai/v1/models` catalog.
+The model picker offers text-model suggestions and accepts an exact model ID if catalog
+loading fails or your desired model is not listed. Use the full ID from OrcaRouter,
+such as `anthropic/claude-sonnet-4-6`; IDs are sent unchanged.
+
+Select **OrcaRouter** when configuring a scan, a depth override, post-processing, or
+a workflow/post-script generation. The default harness is **Claude Code**, using
+OrcaRouter's native Anthropic interface at `https://api.orcarouter.ai`.
+
+Claude Code runs through OrcaRouter use a per-generation CLI budget cap. The default is
+`0.50` USD; change it with `OPEN_KRITT_ORCAROUTER_CLAUDE_MAX_BUDGET_USD` when a long
+workflow legitimately needs more room. This is a local harness cap, not an OrcaRouter
+account or API-key spending limit. If the CLI reports `error_max_budget_usd`, open·kritt
+records `budget_exceeded` and does not retry the same expensive request automatically.
+Narrowing the workflow or reducing its tool scope is usually preferable to raising the cap
+for every run.
+
+**Codex** is also available, using `https://api.orcarouter.ai/v1/responses`.
+OrcaRouter currently documents Responses support for OpenAI and xAI models only.
+For other model families, use Claude Code and a model that supports tool calling.
+Select **default** thinking effort to let the model choose when effort metadata is
+not advertised by the catalog.
+
+Account configuration indicates that a key is present; it does not verify credits,
+model access, or upstream availability. Check your OrcaRouter dashboard for budgets
+and usage. No balance or credit-check API is called by this integration.
+
+See [OrcaRouter's API compatibility guide](https://www.orcarouter.ai/switch/openrouter)
+and [Responses API reference](https://skmtc.dev/orcarouter/apis/orcarouter-api/docs/responses/post).

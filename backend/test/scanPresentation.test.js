@@ -515,6 +515,16 @@ test('provider throttling, subagent limits, and account quota exhaustion remain 
   ]);
 });
 
+test('per-run harness budget failures remain distinct from provider quota failures', () => {
+  const message =
+    'The harness stopped because its per-run budget cap was reached before a structured result was returned. ' +
+    'Diagnostic: budget_exceeded.';
+
+  assert.equal(knownError(message)?.title, 'Per-run budget reached');
+  assert.equal(cleanError(message), message);
+  assert.equal(knownError('error_max_budget_usd')?.key, 'budget_exceeded');
+});
+
 test('Claude reconnect failures link directly to Accounts', () => {
   const message =
     'workspace setup failed for step 54: Claude could not refresh its OAuth credential. ' +

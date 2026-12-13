@@ -10,6 +10,7 @@ from .account_activity import filter_account_environment, read_account_activity
 DEFAULT_PROVIDER_CREDENTIALS_PATH = "/credentials/providers.json"
 PROVIDER_ENV_KEYS = {
     "openrouter": "OPENROUTER_API_KEY",
+    "orcarouter": "ORCAROUTER_API_KEY",
     "xai": "XAI_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
 }
@@ -41,6 +42,7 @@ JOB_PROVIDER_ENV_KEYS = {
     "codex": frozenset({"CODEX_API_KEY", "OPENAI_API_KEY"}),
     "claude": frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"}),
     "openrouter": frozenset({"OPENROUTER_API_KEY"}),
+    "orcarouter": frozenset({"ORCAROUTER_API_KEY"}),
     "xai": frozenset({"XAI_API_KEY"}),
     "deepseek": frozenset({"DEEPSEEK_API_KEY"}),
 }
