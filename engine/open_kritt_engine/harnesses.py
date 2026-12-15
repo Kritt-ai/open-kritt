@@ -185,6 +185,8 @@ OPENROUTER_CURSOR_BASE_URL = "https://openrouter.ai/api/v1/cursor"
 OPENROUTER_CODEX_BASE_URL = "https://openrouter.ai/api/v1"
 DEEPSEEK_CODEX_BASE_URL = "https://api.deepseek.com"
 DEEPSEEK_CODEX_MODEL_CATALOG = "/app/open_kritt_engine/deepseek_models.json"
+NODECODE_CODEX_BASE_URL = "https://api.nodecode.ai/v1"
+NODECODE_CODEX_MODEL_CATALOG = "/app/open_kritt_engine/nodecode_models.json"
 OPENROUTER_MODEL_ALIASES = {
     "glm-5.2": "z-ai/glm-5.2",
     "grok-4.5": "x-ai/grok-4.5",
@@ -203,7 +205,7 @@ CLAUDE_MODEL_ALIASES = {
     "opus-4.8": "claude-opus-4-8",
 }
 DEFAULT_MODEL_PROVIDER = "openrouter"
-MODEL_PROVIDERS = {"codex", "claude", "openrouter", "xai", "deepseek"}
+MODEL_PROVIDERS = {"codex", "claude", "openrouter", "xai", "deepseek", "nodecode"}
 GROK_BUILD_THINKING_EFFORTS = frozenset({"low", "medium", "high", "xhigh"})
 DEFAULT_GROK_BUILD_MODEL = "grok-4.6"
 GROK_BUILD_RUNTIME_ENV = {
@@ -1117,6 +1119,17 @@ def _append_deepseek_codex_config(command: list[str]) -> None:
     command.extend(["-c", 'web_search="disabled"'])
 
 
+def _append_nodecode_codex_config(command: list[str]) -> None:
+    """Add the fixed, non-secret Codex provider definition for Nodecode."""
+
+    command.extend(["-c", 'model_providers.nodecode.name="Nodecode"'])
+    command.extend(["-c", f'model_providers.nodecode.base_url="{NODECODE_CODEX_BASE_URL}"'])
+    command.extend(["-c", 'model_providers.nodecode.env_key="NODECODE_API_KEY"'])
+    command.extend(["-c", 'model_providers.nodecode.wire_api="responses"'])
+    command.extend(["-c", f'model_catalog_json="{NODECODE_CODEX_MODEL_CATALOG}"'])
+    command.extend(["-c", 'web_search="disabled"'])
+
+
 def claude_model_provider(
     model: str, env: dict[str, str] | None = None, model_provider: str | None = None
 ) -> str | None:
@@ -1675,7 +1688,7 @@ def codex_exec_command(
         model = OPENROUTER_MODEL_ALIASES.get(model, model)
     command = ["codex"]
     selected_provider = normalize_model_provider(model_provider)
-    if allow_tools and selected_provider != "deepseek":
+    if allow_tools and selected_provider not in {"deepseek", "nodecode"}:
         command.append("--search")
     command.extend(["exec", "--json", "-C", repo_dir, "-m", model])
     if allow_tools:
@@ -1708,6 +1721,8 @@ def codex_exec_command(
         command.extend(["-c", 'model_providers.openrouter.wire_api="responses"'])
     if cli_model_provider == "deepseek":
         _append_deepseek_codex_config(command)
+    if cli_model_provider == "nodecode":
+        _append_nodecode_codex_config(command)
     if cli_model_provider:
         command.extend(["-c", f"model_provider={json.dumps(cli_model_provider)}"])
     if thinking_effort and thinking_effort != "default":
@@ -1871,7 +1886,7 @@ class CodexHarness:
                     output_artifact=process_output,
                     provider=(
                         normalize_model_provider(self.model_provider)
-                        if normalize_model_provider(self.model_provider) in {"openrouter", "deepseek"}
+                        if normalize_model_provider(self.model_provider) in {"openrouter", "deepseek", "nodecode"}
                         else None
                     ),
                 ) from payload_error
@@ -1912,6 +1927,8 @@ class CodexHarness:
         )
         if cli_model_provider == "deepseek":
             _append_deepseek_codex_config(cmd)
+        if cli_model_provider == "nodecode":
+            _append_nodecode_codex_config(cmd)
         if cli_model_provider:
             cmd.extend(["-c", f"model_provider={json.dumps(cli_model_provider)}"])
         if thinking_effort and thinking_effort != "default":
@@ -1961,7 +1978,7 @@ class CodexHarness:
                 output_artifact=process_output,
                 provider=(
                     normalize_model_provider(self.model_provider)
-                    if normalize_model_provider(self.model_provider) in {"openrouter", "deepseek"}
+                    if normalize_model_provider(self.model_provider) in {"openrouter", "deepseek", "nodecode"}
                     else None
                 ),
             ) from payload_error

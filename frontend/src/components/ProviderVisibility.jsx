@@ -32,7 +32,7 @@ export default function ProviderVisibility({ configuredProviders = [], selected 
               />
               {label}
               {configuredProviders.includes(id) ? ' (configured)' : ''}
-              {id === 'deepseek' ? ' · Codex harness' : ''}
+              {id === 'deepseek' || id === 'nodecode' ? ' · Codex harness' : ''}
             </label>
           ))}
         </div>

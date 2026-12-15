@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { createDeepSeekClient, DeepSeekError } from '../lib/deepseek.js';
+import { createNodecodeClient, NodecodeError } from '../lib/nodecode.js';
 import { accountLoginManager } from '../lib/accountLogins.js';
 import {
   consumeCodexManualReset,
@@ -25,6 +26,7 @@ export function createAccountsRouter({
   loginManager = accountLoginManager,
   consumeReset = consumeCodexManualReset,
   deepseek = createDeepSeekClient(),
+  nodecode = createNodecodeClient(),
   setActive = setAccountActive,
 } = {}) {
   const router = Router();
@@ -78,6 +80,26 @@ export function createAccountsRouter({
     } catch (error) {
       res.status(error instanceof DeepSeekError ? error.statusCode : 502).json({
         error: error instanceof DeepSeekError ? error.message : 'Could not check the DeepSeek API.',
+      });
+    }
+  });
+
+  router.get('/nodecode/models', async (req, res) => {
+    try {
+      res.json(await nodecode.listModels());
+    } catch (error) {
+      res.status(error instanceof NodecodeError ? error.statusCode : 502).json({
+        error: error instanceof NodecodeError ? error.message : 'Could not load Nodecode models.',
+      });
+    }
+  });
+
+  router.post('/nodecode/check', async (req, res) => {
+    try {
+      res.json(await nodecode.check(req.body?.model));
+    } catch (error) {
+      res.status(error instanceof NodecodeError ? error.statusCode : 502).json({
+        error: error instanceof NodecodeError ? error.message : 'Could not check the Nodecode API.',
       });
     }
   });

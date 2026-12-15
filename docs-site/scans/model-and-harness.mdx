@@ -52,7 +52,7 @@ back to **Use scan model** when post-processing should follow the scan default a
   from their authenticated models endpoints. DeepSeek requires a listed model; OpenRouter
   and xAI also accept an exact custom model ID as a compatibility escape hatch.
 - **model_provider** - where the model runs. The form lists only providers configured for
-  the engine: `openrouter`, `claude`, `codex`, `deepseek`, and/or `xai`. Run `./kritt setup` and
+  the engine: `openrouter`, `claude`, `codex`, `deepseek`, `nodecode`, and/or `xai`. Run `./kritt setup` and
   follow the [AI provider setup guides](/ai-provider-setup/overview) when none are available.
 
 ## Harness
@@ -90,6 +90,7 @@ matching Codex provider configuration is installed.
 | `codex` | `codex` | — |
 | `claude` | `claude-code` | — |
 | `deepseek` | `codex` | — |
+| `nodecode` | `codex` | — |
 | `openrouter` | `claude-code` | `codex` (advanced) |
 | `xai` | `grok-build` | — |
 

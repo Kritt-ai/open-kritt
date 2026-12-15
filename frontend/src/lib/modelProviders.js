@@ -1,4 +1,4 @@
-export const MODEL_PROVIDER_IDS = ['codex', 'claude', 'openrouter', 'xai', 'deepseek'];
+export const MODEL_PROVIDER_IDS = ['codex', 'claude', 'openrouter', 'xai', 'deepseek', 'nodecode'];
 export const MODEL_CATALOG_STATUSES = ['ready', 'loading', 'unavailable'];
 const SAFE_MODEL_NOTE_URLS = new Set(['https://chatgpt.com/cyber']);
 
@@ -10,6 +10,7 @@ const PROVIDER_HARNESSES = {
   openrouter: ['claude-code', 'codex'],
   xai: ['grok-build'],
   deepseek: ['codex'],
+  nodecode: ['codex'],
 };
 
 const PROVIDER_DEFAULT_MODELS = {
@@ -18,6 +19,7 @@ const PROVIDER_DEFAULT_MODELS = {
   openrouter: 'z-ai/glm-5.2',
   xai: 'grok-4.6',
   deepseek: 'deepseek-flash',
+  nodecode: 'nodecode-cyber-v1',
 };
 
 const PROVIDER_THINKING_EFFORTS = {
@@ -26,6 +28,7 @@ const PROVIDER_THINKING_EFFORTS = {
   openrouter: ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
   xai: ['low', 'medium', 'high', 'xhigh'],
   deepseek: ['low', 'high', 'max'],
+  nodecode: ['low', 'medium', 'high'],
 };
 
 const HARNESS_THINKING_EFFORTS = {

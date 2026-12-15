@@ -91,7 +91,7 @@ The create body accepts these fields:
 | `dependencies` | No | Array of `{ "kind", "repo_full", "commit_sha"? }` references. |
 | `configuration` | No | JSON object exposed as `{{configuration}}`; `repeat_runs` and additional post-script IDs also live here. |
 | `model` | Yes | Provider model ID or supported alias. DeepSeek requires a current catalog entry; OpenRouter and xAI also accept an exact custom model ID. |
-| `model_provider` | Yes | `codex`, `claude`, `deepseek`, `openrouter`, or `xai`. |
+| `model_provider` | Yes | `codex`, `claude`, `deepseek`, `nodecode`, `openrouter`, or `xai`. |
 | `harness` | Yes | Supported values are `codex`, `claude-code`, and `grok-build`; it must be compatible with the provider. |
 | `thinking_effort` | No | Model/harness-specific: `default`, `low`, `medium`, `high`, `xhigh`, `max`, or `ultra`; defaults to `medium`. |
 | `post_processing_model` | No | Independent model ID for deduplication, ranking, and post-scripts. Omit it to use the top-level scan model. |

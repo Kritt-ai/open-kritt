@@ -77,9 +77,9 @@ describe('configuredModelProviders', () => {
   it('uses only supported provider IDs returned by the API', () => {
     expect(
       configuredModelProviders({
-        providers: ['OPENROUTER', 'unknown', 'claude', 'codex', 'codex', 'xai', 'deepseek'],
+        providers: ['OPENROUTER', 'unknown', 'claude', 'codex', 'codex', 'xai', 'deepseek', 'nodecode'],
       })
-    ).toEqual(['codex', 'claude', 'openrouter', 'xai', 'deepseek']);
+    ).toEqual(['codex', 'claude', 'openrouter', 'xai', 'deepseek', 'nodecode']);
   });
 
   it('handles empty and malformed availability responses', () => {
