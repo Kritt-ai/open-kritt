@@ -1,0 +1,18 @@
+---
+title: Nodecode
+description: Configure Nodecode Cyber v1 through the Codex harness.
+---
+
+[Nodecode](https://nodecode.ai/cyber) serves **Cyber v1** (`nodecode-cyber-v1`), a zero-data-retention security and coding model exposed over an OpenAI-compatible API (`https://api.nodecode.ai/v1`).
+
+## Setup
+
+1. Create an API key at [nodecode.ai/account/keys](https://nodecode.ai/account/keys) (see [Nodecode Cyber v1 docs](https://nodecode.ai/docs/cyber)).
+2. Add the key in **Accounts -> Nodecode** or set `NODECODE_API_KEY` in `.env`.
+3. Choose **Nodecode** (`codex` harness) when creating a scan.
+
+## Endpoint and model catalog
+
+- Base URL: `https://api.nodecode.ai/v1` (fixed in the engine and backend; no custom host override).
+- Discovery: `GET https://api.nodecode.ai/v1/models` populates chat models (defaulting to `nodecode-cyber-v1`, 1,048,576-token context window) and excludes non-chat entries.
+- Harness: runs through the Codex harness using `/v1/responses` with `web_search` disabled; repository tools inside the disposable scan runner remain available.

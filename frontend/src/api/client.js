@@ -170,6 +170,8 @@ export const api = {
     }),
   deepSeekModels: () => request('/accounts/deepseek/models', { cache: 'no-store' }),
   checkDeepSeekModel: (model) => request('/accounts/deepseek/check', { method: 'POST', body: { model } }),
+  nodecodeModels: () => request('/accounts/nodecode/models', { cache: 'no-store' }),
+  checkNodecodeModel: (model) => request('/accounts/nodecode/check', { method: 'POST', body: { model } }),
   saveProviderCredential: (provider, credential) =>
     request(`/accounts/${provider}`, { method: 'POST', body: { credential } }),
   removeProviderCredential: (provider) => request(`/accounts/${provider}`, { method: 'DELETE' }),

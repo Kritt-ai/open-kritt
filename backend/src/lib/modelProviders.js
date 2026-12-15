@@ -8,6 +8,7 @@ const PROVIDER_CREDENTIALS = {
   openrouter: ['OPENROUTER_API_KEY'],
   xai: ['XAI_API_KEY'],
   deepseek: ['DEEPSEEK_API_KEY'],
+  nodecode: ['NODECODE_API_KEY'],
 };
 
 function hasValue(value) {
